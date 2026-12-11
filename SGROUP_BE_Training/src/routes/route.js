@@ -1,0 +1,22 @@
+import { Router } from "express";
+import users from "./users.route.js";
+import auth from "./auth.route.js";
+import upload from "./upload.route.js";
+import classes from "./classes.route.js";
+import class_members from "./class_members.route.js";
+import lessons from "./lessons.route.js";
+import assignments from "./assignments.route.js";
+import submissions from "./submissions.route.js";
+import lesson_progress from "./lesson_progress.route.js";
+
+const router = Router();
+router.use("/auth", auth);
+router.use("/users", users);
+router.use("/upload", upload);
+router.use("/classes", classes);
+router.use("/class-members", class_members);
+router.use("/lessons", lessons);
+router.use("/assignments", assignments);
+router.use("/submissions", submissions);
+router.use("/lesson-progress", lesson_progress);
+export default router;
