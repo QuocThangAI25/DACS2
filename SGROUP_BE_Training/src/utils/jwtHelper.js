@@ -10,12 +10,19 @@ const verify = (token, secret, type) => {
   return payload;
 };
 
-const generateToken = (payload) => jwt.sign({ id: payload.id, tokenType: "access" }, config.jwt.access_token_secret, { algorithm: "HS256", expiresIn: config.jwt.access_token_expiresIn });
+// ver = users.token_version lúc cấp token; đổi mật khẩu làm version tăng → token cũ bị từ chối
+const generateToken = (payload) => jwt.sign({ id: payload.id, ver: payload.ver ?? 0, tokenType: "access" }, config.jwt.access_token_secret, { algorithm: "HS256", expiresIn: config.jwt.access_token_expiresIn });
 const verifyToken = (token) => verify(token, config.jwt.access_token_secret, "access");
-const generateRefreshToken = (payload) => jwt.sign({ id: payload.id, tokenType: "refresh" }, config.jwt.refresh_token_secret, { algorithm: "HS256", expiresIn: config.jwt.refresh_token_expiresIn });
+const generateRefreshToken = (payload) => jwt.sign({ id: payload.id, ver: payload.ver ?? 0, tokenType: "refresh" }, config.jwt.refresh_token_secret, { algorithm: "HS256", expiresIn: config.jwt.refresh_token_expiresIn });
 const verifyRefreshToken = (token) => verify(token, config.jwt.refresh_token_secret, "refresh");
 
+// "Vé chờ xác nhận email": chỉ dùng để hỏi "tài khoản này đã xác nhận chưa?" – không đăng nhập được bằng vé này
+const generatePendingTicket = (id) => jwt.sign({ id, tokenType: "pending-verify" }, config.jwt.access_token_secret, { algorithm: "HS256", expiresIn: "24h" });
+const verifyPendingTicket = (token) => verify(token, config.jwt.access_token_secret, "pending-verify");
+
 export {
+  generatePendingTicket,
+  verifyPendingTicket,
   generateToken,
   verifyToken,
   generateRefreshToken,

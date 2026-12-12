@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, Inbox } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
-import { useUsers } from '@/lib/queries'
+import { useDirectory } from '@/lib/queries'
 import { shortId } from '@/lib/format'
 import { cx } from '@/lib/utils'
 import type { SubmissionStatus } from '@/lib/types'
@@ -53,6 +53,7 @@ export function ErrorNote({ message }: { message: string }) {
 const STATUS: Record<SubmissionStatus, { label: string; cls: string }> = {
   DRAFT: { label: 'Bản nháp', cls: 'badge' },
   SUBMITTED: { label: 'Đã nộp · chờ chấm', cls: 'badge badge--lav' },
+  RETURNED: { label: 'Cần sửa lại', cls: 'badge badge--coral' },
   REVIEWED: { label: 'Đã chấm', cls: 'badge badge--lime' },
 }
 export function SubmissionBadge({ status }: { status?: SubmissionStatus | null }) {
@@ -74,17 +75,30 @@ export function StatTile({ label, value, hint, icon, tone }: {
   )
 }
 
+/** Tên các mentor của lớp: "An, Bình" hoặc "Chưa có" (dùng tên backend trả kèm, học viên cũng thấy được) */
+export function useMentorNames() {
+  const { user } = useAuth()
+  const userName = useUserName()
+  return (c: { mentor_ids: string[]; mentors?: { id: string; name: string }[] }) => {
+    if (!c.mentor_ids.length) return 'Chưa có'
+    return c.mentor_ids.map((id) => {
+      const name = c.mentors?.find((m) => m.id === id)?.name
+      return name ? (id === user?.id ? `${name} (bạn)` : name) : userName(id)
+    }).join(', ')
+  }
+}
+
 /**
- * Tên hiển thị của một user theo id.
- * Backend chỉ cho ADMIN đọc danh sách người dùng, nên với vai trò khác ta hiện mã rút gọn.
+ * Tên hiển thị của một user theo id, lấy từ danh bạ (những người học chung lớp với mình; Admin thấy tất cả).
+ * Người không chung lớp nào → hiện mã rút gọn.
  */
 export function useUserName() {
-  const { user, isAdmin } = useAuth()
-  const users = useUsers(isAdmin)
+  const { user } = useAuth()
+  const people = useDirectory(!!user && !user.must_change_password)
   return (id?: string | null) => {
     if (!id) return '—'
     if (id === user?.id) return `${user.name} (bạn)`
-    const found = users.data?.find((u) => u.id === id)
+    const found = people.data?.find((u) => u.id === id)
     return found ? found.name : `Thành viên #${shortId(id)}`
   }
 }

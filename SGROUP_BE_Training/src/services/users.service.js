@@ -3,6 +3,7 @@ import { prepareAvatar } from "../utils/avatar.js";
 import { BadRequestError, ConflictError, ForbiddenError } from "../core/error.response.js";
 import * as repository from "../repository/users.repository.js";
 import * as uploadService from "./upload.service.js";
+import * as passwords from "../utils/passwordHelper.js";
 import { requireActor, requirePermission, sameId, isAdmin } from "./authorization.service.js";
 import { serviceAction, requireRecord, validateId, validateBody, pick, textField, dateField } from "../utils/serviceHelper.js";
 
@@ -77,7 +78,75 @@ const updateAvatar = serviceAction(async (actor, file) => {
   return { ...data, avt_url: result.url };
 });
 
+// Đổi mật khẩu của chính mình: phải nhập đúng mật khẩu hiện tại.
+// Mật khẩu sai trả 400 (không phải 401) để giao diện không hiểu nhầm là hết phiên đăng nhập.
+const changePassword = serviceAction(async (actor, body) => {
+  requireActor(actor);
+  validateBody(body);
+  const { currentPassword, newPassword } = body;
+  if (typeof currentPassword !== "string" || !currentPassword) throw new BadRequestError("currentPassword is required");
+  passwords.validateNewPassword(newPassword);
+  if (newPassword === currentPassword) throw new BadRequestError("New password must be different from the current password");
+  const hash = requireRecord(await repository.findPasswordHash(actor.id), "User");
+  if (!await passwords.comparePassword(currentPassword, hash)) throw new BadRequestError("Current password is incorrect");
+  const updated = await repository.updatePassword(actor.id, await passwords.hashPassword(newPassword), hash);
+  if (!updated) throw new ConflictError("Password changed concurrently; try again");
+  return updated; // { id, token_version } – phiên hiện tại được cấp token mới, các phiên khác bị đăng xuất
+});
+
+// Admin đặt mật khẩu tạm cho người dùng quên mật khẩu; người đó phải đổi ở lần đăng nhập kế tiếp
+const resetUserPassword = serviceAction(async (id, actor) => {
+  requirePermission(actor, "users:write");
+  if (!isAdmin(actor)) throw new ForbiddenError("Only administrators can reset passwords");
+  validateId(id);
+  if (sameId(actor.id, id)) throw new BadRequestError("Use the profile page to change your own password");
+  requireRecord(await repository.findById(id), "User");
+  const temporaryPassword = passwords.generateTemporaryPassword();
+  requireRecord(await repository.setPassword(id, await passwords.hashPassword(temporaryPassword), true), "User");
+  return { temporaryPassword };
+});
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Admin tạo tài khoản cho thành viên: không gửi email, trả mật khẩu tạm MỘT lần để Admin đưa cho người dùng.
+// Người dùng phải đổi mật khẩu ở lần đăng nhập đầu (must_change_password)
+const createUser = serviceAction(async (input, actor) => {
+  requirePermission(actor, "users:write");
+  if (!isAdmin(actor)) throw new ForbiddenError("Only administrators can create accounts");
+  validateBody(input);
+  const name = textField(input.name, "name", true);
+  if (name.length < 2 || name.length > 50) throw new BadRequestError("Name must contain 2 to 50 characters");
+  const email = textField(input.email, "email", true).toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 255) throw new BadRequestError("email is invalid");
+  if (await repository.findByEmail(email)) throw new ConflictError("Email already exists");
+  const temporaryPassword = passwords.generateTemporaryPassword();
+  const user = await repository.create({
+    name, email, role: "MEMBER", adminCreated: true,
+    password_hash: await passwords.hashPassword(temporaryPassword),
+  });
+  return { ...user, temporaryPassword };
+});
+
+// Admin xác nhận email thủ công (học viên không nhận được mail)
+const verifyUserEmail = serviceAction(async (id, actor) => {
+  requirePermission(actor, "users:write");
+  if (!isAdmin(actor)) throw new ForbiddenError("Only administrators can verify emails");
+  validateId(id);
+  return requireRecord(await repository.markEmailVerified(id), "User");
+});
+
+// Danh bạ người học chung lớp (để hiện tên thay vì mã), không cần quyền users:read
+const getDirectory = serviceAction(async (actor) => {
+  requireActor(actor);
+  return repository.findDirectory(actor.id, isAdmin(actor));
+});
+
 export {
+  createUser,
+  getDirectory,
+  verifyUserEmail,
+  changePassword,
+  resetUserPassword,
   getAllUsers,
   getUserById,
   updateUser,

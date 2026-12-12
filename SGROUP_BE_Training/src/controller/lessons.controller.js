@@ -32,7 +32,13 @@ const deleteLesson = catchAsync(async (req, res) => {
     return res.status(204).end();
 });
 
+const reorderLessons = catchAsync(async (req, res) => {
+  const lessons = await lessonService.reorderLessons(req.body, req.user);
+  return sendSuccess(res, 200, "Lessons reordered successfully", lessons);
+});
+
 export {
+  reorderLessons,
   getAllLessons,
   getLessonById,
   createLesson,

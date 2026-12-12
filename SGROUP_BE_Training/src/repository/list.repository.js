@@ -1,12 +1,13 @@
 import pool from "../config/db.config.js";
 import { pagination, sorting, validateId } from "../utils/serviceHelper.js";
 import { hasPermission, isAdmin } from "../utils/accessHelper.js";
+import { MENTOR_IDS } from "./classes.repository.js";
 
 const resources = {
-  users: { columns: ["id", "name", "email", "created_at"], select: "r.id, r.name, r.email, r.role, r.phone, r.dob, r.avt_url" },
-  classes: { columns: ["id", "name", "start_date", "end_date", "created_at", "updated_at"], scope: "class" },
+  users: { columns: ["id", "name", "email", "created_at"], select: "r.id, r.name, r.email, r.role, r.phone, r.dob, r.avt_url, r.email_verified_at" },
+  classes: { columns: ["id", "name", "start_date", "end_date", "created_at", "updated_at"], scope: "class", select: `r.id, r.name, r.description, r.start_date, r.end_date, ${MENTOR_IDS("r")}, r.created_at, r.updated_at` },
   class_members: { columns: ["id", "join_at", "created_at", "updated_at"], scope: "class", filters: { classId: "class_id" } },
-  lessons: { columns: ["id", "title", "created_at", "updated_at"], scope: "class", filters: { classId: "class_id" } },
+  lessons: { columns: ["id", "title", "position", "created_at", "updated_at"], scope: "class", filters: { classId: "class_id" } },
   assignments: { columns: ["id", "title", "deadline", "maximum_score", "created_at", "updated_at"], scope: "class", filters: { classId: "class_id" } },
   submissions: { columns: ["id", "submitted_at", "score", "status", "created_at", "updated_at"], scope: "submission", filters: { assignmentId: "assignment_id", memberId: "member_id" } },
   lesson_progress: { columns: ["id", "completed_at", "created_at", "updated_at"], scope: "progress", filters: { lessonId: "lesson_id", memberId: "member_id" } },
@@ -36,11 +37,12 @@ const findPage = async (resource, options = {}, actor) => {
   // Binding an unused $1 makes PostgreSQL reject the LIMIT/OFFSET query.
   if (definition.scope && !isAdmin(actor)) {
     const user = bind(actor.id);
-    const relation = `(${classroom}.mentor_id = ${user} OR EXISTS (SELECT 1 FROM class_members cm WHERE cm.class_id = ${classroom}.id AND cm.member_id = ${user} AND cm.is_deleted = FALSE))`;
+    const isMentor = `EXISTS (SELECT 1 FROM class_mentors km WHERE km.class_id = ${classroom}.id AND km.user_id = ${user})`;
+    const relation = `(${isMentor} OR EXISTS (SELECT 1 FROM class_members cm WHERE cm.class_id = ${classroom}.id AND cm.member_id = ${user} AND cm.is_deleted = FALSE))`;
     where.push(relation);
     if (["submission", "progress"].includes(definition.scope)) {
       const mentorCanRead = hasPermission(actor, definition.scope === "progress" ? "progress:read" : "submissions:review");
-      where.push(mentorCanRead ? `(r.member_id = ${user} OR ${classroom}.mentor_id = ${user})` : `r.member_id = ${user}`);
+      where.push(mentorCanRead ? `(r.member_id = ${user} OR ${isMentor})` : `r.member_id = ${user}`);
     }
   }
   for (const [field, column] of Object.entries(definition.filters ?? {})) {

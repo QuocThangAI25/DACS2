@@ -4,7 +4,7 @@ import * as access from "../repository/access.repository.js";
 import * as classes from "../repository/classes.repository.js";
 import * as members from "../repository/class_members.repository.js";
 import { serviceAction, requireRecord, validateId } from "../utils/serviceHelper.js";
-import { isAdmin, sameId, hasPermission } from "../utils/accessHelper.js";
+import { isAdmin, sameId, hasPermission, isClassMentor } from "../utils/accessHelper.js";
 
 const PERMISSION_ALIASES = {
   "users:read": ["users:read", "user.manage"],
@@ -40,7 +40,7 @@ const getUserAccess = serviceAction(async (userId) => {
     if (codes.some((code) => grantedCodes.includes(code))) permissions.add(apiPermission);
   }
   if (roles.has("MEMBER") && (await classes.findByMentorId(user.id)).length > 0) {
-    for (const permission of ["classes:read", "classes:write", "classes:members", "lessons:read", "lessons:write", "assignments:read", "assignments:write", "submissions:read", "submissions:review", "progress:read"]) {
+    for (const permission of ["classes:read", "classes:write", "lessons:read", "lessons:write", "assignments:read", "assignments:write", "submissions:read", "submissions:review", "progress:read"]) {
       permissions.add(permission);
     }
   }
@@ -59,13 +59,13 @@ const requireAdmin = (actor) => {
   if (!isAdmin(actor)) throw new ForbiddenError("Administrator access required");
 };
 
-const canReadClass = async (actor, classroom) => isAdmin(actor) || hasPermission(actor, "classes:read") && (sameId(classroom.mentor_id, actor.id) || Boolean(await members.findByClassAndMember(classroom.id, actor.id)));
+const canReadClass = async (actor, classroom) => isAdmin(actor) || hasPermission(actor, "classes:read") && (isClassMentor(classroom, actor.id) || Boolean(await members.findByClassAndMember(classroom.id, actor.id)));
 
 const requireClassAccess = async (actor, classId, manage = false) => {
   requireActor(actor);
   validateId(classId, "classId");
   const classroom = requireRecord(await classes.findById(classId), "Class");
-  const allowed = manage ? isAdmin(actor) || hasPermission(actor, "classes:write") && sameId(classroom.mentor_id, actor.id) : await canReadClass(actor, classroom);
+  const allowed = manage ? isAdmin(actor) || hasPermission(actor, "classes:write") && isClassMentor(classroom, actor.id) : await canReadClass(actor, classroom);
   if (!allowed) throw new ForbiddenError("You do not have access to this class");
   return classroom;
 };

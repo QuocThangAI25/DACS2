@@ -27,7 +27,7 @@ const classResourceService = ({ repository, resource, label, prepare }) => {
       requirePermission(actor, `${resource}:write`);
       validateBody(body);
       await requireClassAccess(actor, body.classId, true);
-      const data = prepare(body);
+      const data = prepare(body, undefined, actor);
       return repository.create({ ...data, classId: body.classId, createdBy: actor.id });
     }),
     update: serviceAction(async (id, body, actor) => {
@@ -36,7 +36,7 @@ const classResourceService = ({ repository, resource, label, prepare }) => {
       const record = await load(id);
       await requireClassAccess(actor, record.class_id, true);
       if (body.classId !== undefined || body.createdBy !== undefined) throw new BadRequestError("Class and creator cannot be changed");
-      return requireRecord(await repository.update({ ...prepare(body, record), id }), label);
+      return requireRecord(await repository.update({ ...prepare(body, record, actor), id }), label);
     }),
     delete: serviceAction(async (id, actor) => {
       requirePermission(actor, `${resource}:write`);

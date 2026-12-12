@@ -6,7 +6,7 @@
  */
 import { useMemo } from 'react'
 import { useAuth } from './auth'
-import { useAssignments, useMyLessonProgress, useSubmissions } from './queries'
+import { useAssignments, useLessons, useMyLessonProgress, useSubmissions } from './queries'
 import type { Assignment, Submission } from './types'
 
 export const XP_PER_LESSON = 50
@@ -54,14 +54,19 @@ export type Badge = { key: string; name: string; desc: string; earned: boolean; 
 
 /** Tổng hợp chỉ số người chơi của user đang đăng nhập */
 export function usePlayer() {
-  const { user } = useAuth()
+  const { user, mentorClassIds } = useAuth()
   const progress = useMyLessonProgress(user?.id)
   const subs = useSubmissions({ memberId: user?.id }, !!user)
   const assignments = useAssignments()
+  const lessons = useLessons()
 
   return useMemo(() => {
-    const done = (progress.data ?? []).filter((p) => p.member_id === user?.id && p.completed_at)
-    const mySubs = (subs.data ?? []).filter((s) => s.member_id === user?.id)
+    // XP chỉ tính ở những lớp mình HỌC, không tính lớp mình dẫn dắt
+    const lessonClass = new Map((lessons.data ?? []).map((l) => [l.id, l.class_id]))
+    const assignmentClass = new Map((assignments.data ?? []).map((a) => [a.id, a.class_id]))
+    const learning = (classId?: string) => !classId || !mentorClassIds.has(classId)
+    const done = (progress.data ?? []).filter((p) => p.member_id === user?.id && p.completed_at && learning(lessonClass.get(p.lesson_id)))
+    const mySubs = (subs.data ?? []).filter((s) => s.member_id === user?.id && learning(assignmentClass.get(s.assignment_id)))
     const maxOf = new Map((assignments.data ?? []).map((a) => [a.id, Number(a.maximum_score)]))
     const reviewed = mySubs.filter((s) => s.status === 'REVIEWED')
 
@@ -105,7 +110,7 @@ export function usePlayer() {
       subByAssignment: new Map(mySubs.map((s) => [s.assignment_id, s] as [string, Submission])),
       badges,
     }
-  }, [progress.data, progress.isLoading, subs.data, subs.isLoading, assignments.data, user?.id])
+  }, [progress.data, progress.isLoading, subs.data, subs.isLoading, assignments.data, lessons.data, mentorClassIds, user?.id])
 }
 
 /** Bài nộp đang chờ chấm trong các lớp user làm mentor (hoặc mọi lớp nếu là admin) */
@@ -145,9 +150,13 @@ export function todayLabel() {
 }
 export const firstName = (name?: string) => (name ?? '').trim().split(/\s+/).slice(-2).join(' ')
 
-export type Role = 'admin' | 'mentor' | 'student'
-/** Vai trò để chọn giao diện: admin > mentor (đang dẫn dắt ít nhất 1 lớp) > học viên */
+/**
+ * Vai trò toàn hệ thống: Admin hoặc Thành viên. "Mentor" KHÔNG phải vai trò chung mà là vai trò trong từng lớp:
+ * một thành viên có thể dẫn dắt lớp A và học ở lớp B (xem useAuth().mentorClassIds).
+ */
+export type Role = 'admin' | 'member'
+
 export function useRole(): Role {
-  const { isAdmin, mentorClassIds } = useAuth()
-  return isAdmin ? 'admin' : mentorClassIds.size ? 'mentor' : 'student'
+  const { isAdmin } = useAuth()
+  return isAdmin ? 'admin' : 'member'
 }

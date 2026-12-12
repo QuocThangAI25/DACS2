@@ -1,17 +1,19 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Check, ExternalLink, FileText, Pencil, Send, Swords, Trash2 } from 'lucide-react'
+import { Check, ExternalLink, FileText, History, Pencil, RotateCcw, Send, Swords, Trash2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { EmptyState, ErrorNote, ListSkeleton, SubmissionBadge, useUserName } from '@/components/common'
 import { ConfirmDialog, Field, FormDialog } from '@/components/dialogs'
 import { Avatar, BossRobot, Stars } from '@/components/ui'
+import { AttachmentField, AttachmentList, FileImage, ImageField, readAttachments } from '@/components/files'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useApiMutation, useAssignment, useAssignments, useClass, useClasses, useSubmissions } from '@/lib/queries'
 import { fmtDateTime, isPast, relativeDeadline, toDateTimeInput } from '@/lib/format'
 import { bossXp, starsFor } from '@/lib/game'
 import { cx } from '@/lib/utils'
-import type { Assignment, Submission } from '@/lib/types'
+import type { Assignment, Attachment, Submission, SubmissionAttempt } from '@/lib/types'
 
 const ASSIGNMENT_KEYS = [['assignments'], ['assignment']]
 
@@ -36,8 +38,10 @@ export function AssignmentFormDialog({ classId, assignment, trigger }: { classId
         }
         const deadline = String(f.get('deadline') ?? '')
         if (deadline) data.deadline = new Date(deadline).toISOString()
+        if (f.get('imageUrl__busy') === '1') { toast.error('Đợi ảnh tải lên xong rồi lưu nhé'); return false }
         const image = String(f.get('imageUrl') ?? '').trim()
-        if (image) data.imageUrl = image
+        // Gửi chuỗi rỗng khi bỏ ảnh của bài tập đang có ảnh
+        if (image || assignment?.image_url) data.imageUrl = image
         try { await save.mutateAsync(data); return true } catch { return false }
       }}
     >
@@ -47,7 +51,7 @@ export function AssignmentFormDialog({ classId, assignment, trigger }: { classId
         <Field label="Hạn nộp" htmlFor="a-deadline"><input className="input" id="a-deadline" name="deadline" type="datetime-local" defaultValue={toDateTimeInput(assignment?.deadline)} /></Field>
         <Field label="Điểm tối đa" htmlFor="a-max"><input className="input" id="a-max" name="maximumScore" type="number" min={0.01} step="any" required defaultValue={assignment ? Number(assignment.maximum_score) : 10} /></Field>
       </div>
-      <Field label="Link ảnh minh hoạ (tuỳ chọn)" htmlFor="a-img"><input className="input" id="a-img" name="imageUrl" type="url" placeholder="https://…" defaultValue={assignment?.image_url ?? ''} /></Field>
+      <Field label="Ảnh minh hoạ (tuỳ chọn)"><ImageField name="imageUrl" defaultValue={assignment?.image_url} /></Field>
     </FormDialog>
   )
 }
@@ -109,7 +113,8 @@ const XP_HINT = bossXp(1, 1)
 export function AssignmentsPage() {
   const classes = useClasses()
   const { isAdmin, mentorClassIds } = useAuth()
-  const managing = isAdmin || mentorClassIds.size > 0
+  const managing = isAdmin
+  const mentoring = mentorClassIds.size > 0
   const [classId, setClassId] = useState('')
   const assignments = useAssignments(classId || undefined)
   const className = (id: string) => classes.data?.find((c) => c.id === id)?.name ?? ''
@@ -118,7 +123,7 @@ export function AssignmentsPage() {
       <header className="page-head">
         <div>
           <h1>{managing ? 'Bài tập & chấm bài' : 'Bảng nhiệm vụ'}</h1>
-          <p className="page-head__desc">{managing ? 'Mở một bài để xem bài nộp và chấm điểm.' : 'Mỗi bài tập là một trùm — hạ trùm để nhận XP và sao.'}</p>
+          <p className="page-head__desc">{managing ? 'Mở một bài để xem bài nộp và chấm điểm.' : mentoring ? 'Bài tập của các lớp bạn học (hạ trùm để nhận XP) và lớp bạn dẫn dắt (mở để chấm bài).' : 'Mỗi bài tập là một trùm — hạ trùm để nhận XP và sao.'}</p>
         </div>
         <select aria-label="Lọc theo lớp" className="select" style={{ width: 240 }} value={classId} onChange={(e) => setClassId(e.target.value)}>
           <option value="">Tất cả lớp</option>
@@ -158,10 +163,10 @@ function Countdown({ deadline }: { deadline?: string | null }) {
 
 /** Thanh 4 bước: Nhận nhiệm vụ → Nháp → Nộp → Chấm */
 function Stepper({ sub }: { sub?: Submission }) {
-  const at = !sub ? 1 : sub.status === 'DRAFT' ? 1 : sub.status === 'SUBMITTED' ? 3 : 4
+  const at = !sub ? 1 : sub.status === 'DRAFT' || sub.status === 'RETURNED' ? 1 : sub.status === 'SUBMITTED' ? 3 : 4
   const steps = [
     { label: 'Nhận nhiệm vụ', sub: 'Đọc yêu cầu' },
-    { label: 'Làm bài', sub: sub?.status === 'DRAFT' ? 'Đã lưu nháp' : 'Lưu nháp' },
+    { label: 'Làm bài', sub: sub?.status === 'RETURNED' ? 'Cần sửa lại' : sub?.status === 'DRAFT' ? 'Đã lưu nháp' : 'Lưu nháp' },
     { label: 'Nộp bài', sub: sub?.submitted_at ? fmtDateTime(sub.submitted_at) : 'Trước hạn' },
     { label: 'Nhận điểm', sub: sub?.status === 'REVIEWED' ? 'Đã chấm' : 'Mentor chấm' },
   ]
@@ -195,7 +200,8 @@ function SubmissionView({ sub }: { sub: Submission }) {
         </a>
       )}
       {sub.content && <p className="pre card card--flat" style={{ padding: 12 }}>{sub.content}</p>}
-      {!sub.repository_url && !sub.content && <p className="muted">(Trống)</p>}
+      <AttachmentList items={sub.attachments} />
+      {!sub.repository_url && !sub.content && !sub.attachments?.length && <p className="muted">(Trống)</p>}
     </div>
   )
 }
@@ -205,11 +211,13 @@ function MySubmission({ assignment }: { assignment: Assignment }) {
   const { user } = useAuth()
   const subs = useSubmissions({ assignmentId: assignment.id, memberId: user?.id }, !!user)
   const sub = subs.data?.find((s) => s.member_id === user?.id)
-  const closed = isPast(assignment.deadline)
+  const returned = sub?.status === 'RETURNED'
+  // Bài mentor trả về để sửa thì vẫn nộp lại được sau hạn
+  const closed = isPast(assignment.deadline) && !returned
   const max = Number(assignment.maximum_score)
   const keys = [['submissions']]
   const save = useApiMutation(
-    (data: { content: string; repositoryUrl: string; status: 'DRAFT' | 'SUBMITTED' }) =>
+    (data: { content: string; repositoryUrl: string; attachments: Attachment[]; status?: 'DRAFT' | 'SUBMITTED' }) =>
       sub ? api({ url: `/submissions/${sub.id}`, method: 'PUT', data: { ...data, version: Number(sub.version) } })
         : api({ url: '/submissions', method: 'POST', data: { ...data, assignmentId: assignment.id } }),
     { invalidate: keys },
@@ -222,8 +230,11 @@ function MySubmission({ assignment }: { assignment: Assignment }) {
     const form = e.currentTarget.form
     if (!form || !form.reportValidity()) return
     const f = new FormData(form)
+    const attachments = readAttachments(f, 'attachments')
+    if (!attachments) return // file đang tải lên dở
     save.mutate(
-      { content: String(f.get('content') ?? ''), repositoryUrl: String(f.get('repositoryUrl') ?? ''), status },
+      // Đang "cần sửa" mà chỉ lưu nháp thì giữ nguyên trạng thái để mentor vẫn thấy bài đang được sửa
+      { content: String(f.get('content') ?? ''), repositoryUrl: String(f.get('repositoryUrl') ?? ''), attachments, status: returned && status === 'DRAFT' ? undefined : status },
       { onSuccess: () => toast.success(status === 'SUBMITTED' ? 'Đã nộp bài — chờ mentor chấm nhé!' : 'Đã lưu nháp') },
     )
   }
@@ -256,23 +267,65 @@ function MySubmission({ assignment }: { assignment: Assignment }) {
             <h2>Bài làm của bạn</h2>
             <SubmissionBadge status={sub?.status} />
           </div>
-          <p className="small muted">{sub?.submitted_at ? `Nộp lúc ${fmtDateTime(sub.submitted_at)} – bạn vẫn có thể sửa và nộp lại trước hạn.` : 'Lưu nháp trước, nộp khi đã hoàn thành.'}</p>
+          {returned ? (
+            <div className="card card--flat stack stack--sm" style={{ background: 'var(--coral-soft)' }} role="status">
+              <b className="row" style={{ gap: 8 }}><RotateCcw size={18} aria-hidden /> Mentor yêu cầu sửa lại</b>
+              {sub?.feedback && <p className="pre small">{sub.feedback}</p>}
+              <p className="tiny muted">Sửa theo nhận xét rồi bấm <b>Nộp lại</b> – được nộp lại kể cả khi đã qua hạn.</p>
+            </div>
+          ) : (
+            <p className="small muted">{sub?.submitted_at ? `Nộp lúc ${fmtDateTime(sub.submitted_at)} – bạn vẫn có thể sửa và nộp lại trước hạn.` : 'Lưu nháp trước, nộp khi đã hoàn thành.'}</p>
+          )}
           <form key={sub?.id ?? 'new'} className="stack" onSubmit={(e) => e.preventDefault()}>
             <Field label="Link repository / sản phẩm" htmlFor="s-repo"><input className="input" id="s-repo" name="repositoryUrl" type="url" placeholder="https://github.com/…" defaultValue={sub?.repository_url ?? ''} disabled={closed} /></Field>
             <Field label="Nội dung / ghi chú" htmlFor="s-content"><textarea className="textarea" id="s-content" name="content" rows={6} defaultValue={sub?.content ?? ''} disabled={closed} /></Field>
+            {closed
+              ? <AttachmentList items={sub?.attachments} />
+              : <Field label="File đính kèm (ảnh, PDF, zip…)"><AttachmentField name="attachments" defaultValue={sub?.attachments} /></Field>}
             {closed ? <ErrorNote message="Đã quá hạn nộp bài." /> : (
               <div className="row row--end">
                 {sub && sub.status === 'DRAFT' && (
                   <ConfirmDialog trigger={<button type="button" className="btn btn--ghost"><Trash2 size={16} aria-hidden /> Xoá nháp</button>} title="Xoá bản nháp?" onConfirm={() => remove.mutate()} />
                 )}
                 <button type="button" className="btn" disabled={save.isPending} onClick={submit('DRAFT')}><FileText size={16} aria-hidden /> Lưu nháp</button>
-                <button type="button" className="btn btn--primary" disabled={save.isPending} onClick={submit('SUBMITTED')}><Send size={16} aria-hidden /> {sub?.status === 'SUBMITTED' ? 'Nộp lại' : 'Nộp bài'}</button>
+                <button type="button" className="btn btn--primary" disabled={save.isPending} onClick={submit('SUBMITTED')}><Send size={16} aria-hidden /> {sub?.status === 'SUBMITTED' || returned ? 'Nộp lại' : 'Nộp bài'}</button>
               </div>
             )}
           </form>
         </section>
       )}
+      {sub && <AttemptHistory submissionId={sub.id} max={max} />}
     </>
+  )
+}
+
+/** Lịch sử các lần nộp: mỗi lần mentor chấm hoặc trả bài (ẩn nếu chưa có) */
+function AttemptHistory({ submissionId, max }: { submissionId: string; max: number }) {
+  const attempts = useQuery({
+    queryKey: ['submissions', submissionId, 'attempts'],
+    queryFn: () => api<SubmissionAttempt[]>({ url: `/submissions/${submissionId}/attempts` }),
+  })
+  if (!attempts.data?.length) return null
+  return (
+    <section className="card card--flat stack stack--sm" aria-label="Lịch sử nộp bài">
+      <b className="row small" style={{ gap: 8 }}><History size={16} aria-hidden /> Lịch sử nộp bài ({attempts.data.length} lần)</b>
+      {attempts.data.map((a) => (
+        <details key={a.id} className="attempt">
+          <summary className="row small" style={{ gap: 8 }}>
+            <b>Lần {a.attempt_no}</b>
+            {a.outcome === 'RETURNED'
+              ? <span className="badge badge--coral">Trả về sửa</span>
+              : <span className="badge badge--lime">Chấm <span className="num">{Number(a.score)}/{max}</span></span>}
+            <span className="tiny muted">{fmtDateTime(a.reviewed_at)}{a.reviewer_name ? ` · ${a.reviewer_name}` : ''}</span>
+          </summary>
+          <div className="stack stack--sm" style={{ paddingTop: 8 }}>
+            {a.feedback && <p className="pre small"><b>Nhận xét:</b> {a.feedback}</p>}
+            <p className="tiny muted">Bài nộp lần này{a.submitted_at ? ` (nộp ${fmtDateTime(a.submitted_at)})` : ''}:</p>
+            <SubmissionView sub={{ content: a.content, repository_url: a.repository_url, attachments: a.attachments } as Submission} />
+          </div>
+        </details>
+      ))}
+    </section>
   )
 }
 
@@ -287,8 +340,13 @@ function GradePanel({ sub, max, onDone }: { sub: Submission; max: number; onDone
     (data: { score: number; feedback: string }) => api({ url: `/submissions/${sub.id}/review`, method: 'PUT', data }),
     { success: 'Đã chấm bài', invalidate: [['submissions']], onSuccess: onDone },
   )
+  const giveBack = useApiMutation(
+    (data: { feedback: string }) => api({ url: `/submissions/${sub.id}/return`, method: 'PUT', data }),
+    { success: 'Đã trả bài – học viên sẽ nhận được thông báo', invalidate: [['submissions']], onSuccess: onDone },
+  )
   const n = Number(score)
   const valid = score !== '' && n >= 0 && n <= max
+  const gradable = sub.status === 'SUBMITTED'
 
   return (
     <section className="card" style={{ borderColor: 'var(--accent)', borderWidth: 3 }} aria-label="Chấm bài">
@@ -300,6 +358,15 @@ function GradePanel({ sub, max, onDone }: { sub: Submission; max: number; onDone
         <SubmissionBadge status={sub.status} />
       </div>
       <SubmissionView sub={sub} />
+      {!gradable ? (
+        <div className="stack stack--sm">
+          {sub.status === 'REVIEWED' && <p className="small"><b>Điểm: <span className="num">{Number(sub.score)}/{max}</span></b> · chấm lúc {fmtDateTime(sub.reviewed_at)}</p>}
+          {sub.status === 'RETURNED' && <p className="small"><b>Đã trả bài để sửa</b> lúc {fmtDateTime(sub.reviewed_at)} – chờ học viên nộp lại.</p>}
+          {sub.feedback && <p className="pre card card--flat small" style={{ padding: 12 }}>{sub.feedback}</p>}
+          <AttemptHistory submissionId={sub.id} max={max} />
+          <div className="row row--end"><button type="button" className="btn btn--ghost" onClick={onDone}>Đóng</button></div>
+        </div>
+      ) : (
       <form
         className="stack"
         onSubmit={(e) => { e.preventDefault(); if (valid) review.mutate({ score: n, feedback }) }}
@@ -321,16 +388,21 @@ function GradePanel({ sub, max, onDone }: { sub: Submission; max: number; onDone
         <Field label="Nhận xét" htmlFor="r-feedback">
           <textarea className="textarea" id="r-feedback" rows={4} value={feedback} onChange={(e) => setFeedback(e.target.value)} />
         </Field>
+        <p className="tiny muted">Chưa đạt? Ghi nhận xét rồi bấm <b>Trả bài để sửa</b>: học viên được sửa và nộp lại (kể cả khi đã qua hạn).</p>
         <div className="row row--end">
           <button type="button" className="btn btn--ghost" onClick={onDone}>Đóng</button>
+          <button type="button" className="btn" disabled={!feedback.trim() || giveBack.isPending} title={feedback.trim() ? undefined : 'Cần ghi nhận xét trước'}
+            onClick={() => giveBack.mutate({ feedback })}><RotateCcw size={16} aria-hidden /> Trả bài để sửa</button>
           <button type="submit" className="btn btn--primary" disabled={!valid || review.isPending}><Check size={16} aria-hidden /> Lưu điểm</button>
         </div>
+        <AttemptHistory submissionId={sub.id} max={max} />
       </form>
+      )}
     </section>
   )
 }
 
-type Filter = 'ALL' | 'SUBMITTED' | 'REVIEWED'
+type Filter = 'ALL' | 'SUBMITTED' | 'RETURNED' | 'REVIEWED'
 
 /** Danh sách bài nộp cho mentor / admin */
 function SubmissionsPanel({ assignment }: { assignment: Assignment }) {
@@ -347,6 +419,7 @@ function SubmissionsPanel({ assignment }: { assignment: Assignment }) {
 
   const tabs: { key: Filter; label: string }[] = [
     { key: 'SUBMITTED', label: 'Chờ chấm' },
+    { key: 'RETURNED', label: 'Cần sửa' },
     { key: 'REVIEWED', label: 'Đã chấm' },
     { key: 'ALL', label: 'Tất cả' },
   ]
@@ -386,7 +459,9 @@ function SubmissionsPanel({ assignment }: { assignment: Assignment }) {
                     <td className="right">
                       {s.status === 'SUBMITTED'
                         ? <button type="button" className="btn btn--sm btn--primary" onClick={() => setSelected(s.id)}>Chấm bài</button>
-                        : <button type="button" className="btn btn--sm" onClick={() => setSelected(s.id)}><span className="num">{Number(s.score)}/{max}</span> · Sửa</button>}
+                        : s.status === 'REVIEWED'
+                          ? <button type="button" className="btn btn--sm" onClick={() => setSelected(s.id)}><span className="num">{Number(s.score)}/{max}</span> · Xem</button>
+                          : <button type="button" className="btn btn--sm" onClick={() => setSelected(s.id)}>Xem</button>}
                     </td>
                   </tr>
                 ))}
@@ -445,7 +520,7 @@ export function AssignmentDetailPage() {
         </div>
         <aside className="split__side card">
           <div className="card__head"><h2><Swords size={20} aria-hidden /> Nhiệm vụ</h2></div>
-          {a.image_url && /^https?:\/\//.test(a.image_url) && <img src={a.image_url} alt="Ảnh minh hoạ bài tập" style={{ width: '100%', borderRadius: 12, border: '2px solid var(--ink)' }} loading="lazy" />}
+          <FileImage src={a.image_url} alt="Ảnh minh hoạ bài tập" className="image-preview" />
           <p className="pre lesson-content" style={{ fontSize: 15 }}>{a.description || 'Không có mô tả.'}</p>
         </aside>
       </div>

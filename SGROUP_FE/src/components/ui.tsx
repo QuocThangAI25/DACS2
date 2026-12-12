@@ -2,7 +2,8 @@
  * Các mảnh giao diện nhỏ dùng lại nhiều nơi.
  * Mỗi component chỉ trả về HTML + class CSS (xem src/styles/game.css).
  */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
 import { initials } from '@/lib/format'
 import { cx } from '@/lib/utils'
 
@@ -166,6 +167,20 @@ export function HexBadge({ color, earned, children }: { color: string; earned: b
           strokeDasharray={earned ? undefined : '6 5'} strokeLinejoin="round" />
       </svg>
       <span style={{ position: 'absolute', inset: '0 0 8px', display: 'grid', placeItems: 'center' }}>{children}</span>
+    </span>
+  )
+}
+
+// ---------- Ô mật khẩu có nút hiện / ẩn ----------
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [show, setShow] = useState(false)
+  return (
+    <span className="password-input">
+      <input {...props} className={cx('input', props.className)} type={show ? 'text' : 'password'} />
+      <button type="button" className="password-input__toggle" onClick={() => setShow((v) => !v)}
+        aria-label={show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} aria-pressed={show} title={show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}>
+        {show ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+      </button>
     </span>
   )
 }

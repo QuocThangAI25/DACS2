@@ -3,6 +3,7 @@ import * as lessons from "../repository/lessons.repository.js";
 import * as members from "../repository/class_members.repository.js";
 import { findPage } from "../repository/list.repository.js";
 import { requirePermission, requireClassAccess, isAdmin, sameId, hasPermission } from "./authorization.service.js";
+import { isClassMentor } from "../utils/accessHelper.js";
 import { serviceAction, requireRecord, validateId } from "../utils/serviceHelper.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../core/error.response.js";
 
@@ -16,7 +17,7 @@ const load = async (id, actor, write = false) => {
   validateId(id, "lessonProgressId");
   const record = requireRecord(await repository.findById(id), "Lesson progress");
   const classroom = await lessonClass(record.lesson_id, actor);
-  const allowed = sameId(record.member_id, actor.id) || isAdmin(actor) || (!write && hasPermission(actor, "progress:read") && sameId(classroom.mentor_id, actor.id));
+  const allowed = sameId(record.member_id, actor.id) || isAdmin(actor) || (!write && hasPermission(actor, "progress:read") && isClassMentor(classroom, actor.id));
   if (!allowed) throw new ForbiddenError("You cannot access another member's progress");
   return record;
 };
@@ -79,7 +80,7 @@ const getClassProgress = serviceAction(async (classId, query = {}, actor) => {
   const targetMemberId = query.memberId ?? actor.id;
   validateId(targetMemberId, "memberId");
 
-  const isMentor = sameId(classroom.mentor_id, actor.id);
+  const isMentor = isClassMentor(classroom, actor.id);
   if (!isAdmin(actor) && !isMentor && !sameId(targetMemberId, actor.id)) {
     throw new ForbiddenError("You can only view your own progress");
   }

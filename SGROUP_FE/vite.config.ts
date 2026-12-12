@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
     resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
     server: {
       port: 5173,
+      host: true, // cho máy khác cùng mạng LAN mở được (vd. bấm link xác nhận email trên máy khác)
       proxy: {
         '/api': {
           target,

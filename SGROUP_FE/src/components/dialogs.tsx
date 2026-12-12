@@ -71,11 +71,12 @@ export function ConfirmDialog({ trigger, title, description, confirmLabel = 'Xo�
 
 /** Nhãn + ô nhập + gợi ý */
 export function Field({ label, htmlFor, hint, children, className }: {
-  label: string; htmlFor: string; hint?: string; children: ReactNode; className?: string
+  label: string; htmlFor?: string; hint?: string; children: ReactNode; className?: string
 }) {
   return (
     <div className={cx('field', className)}>
-      <label className="label" htmlFor={htmlFor}>{label}</label>
+      {/* Không có htmlFor (ví dụ ô chọn file) thì chỉ là nhãn chữ */}
+      {htmlFor ? <label className="label" htmlFor={htmlFor}>{label}</label> : <span className="label">{label}</span>}
       {children}
       {hint && <p className="hint">{hint}</p>}
     </div>

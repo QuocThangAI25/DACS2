@@ -1,0 +1,59 @@
+# Chạy toàn bộ ứng dụng: docker compose up --build   (ở thư mục này)
+#   Web:     http://localhost:8080
+#   Swagger: http://localhost:3000/api-docs
+# Cần file SGROUP_BE_Training/.env (copy từ .env.example). Các biến database bên dưới ghi đè giá trị trong .env.
+# Database riêng (volume sgroup_db_data), không đụng database dev của SGROUP_BE_Training/docker-compose.yml.
+name: sgroup
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: basic_be_training
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d basic_be_training"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - sgroup_db_data:/var/lib/postgresql/data
+      # Chỉ chạy khi database còn trống (lần đầu). Migration do backend chạy mỗi lần khởi động
+      - ./SGROUP_BE_Training/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./SGROUP_BE_Training/database/seed-rbac.sql:/docker-entrypoint-initdb.d/02-seed-rbac.sql:ro
+
+  backend:
+    build: ./SGROUP_BE_Training
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: ./SGROUP_BE_Training/.env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: basic_be_training
+      DB_USER: postgres
+      DB_PASSWORD: postgrespassword
+      TRUST_PROXY: 1           # chạy sau nginx
+      COOKIE_SECURE: "false"   # chạy bằng http; đặt "true" khi có https
+      APP_URL: http://localhost:${WEB_PORT:-8080}
+    # Migration (idempotent) → dữ liệu demo (bỏ qua nếu đã có) → chạy server
+    command: sh -c "node scripts/migrate.js && node scripts/seed-demo.js && node index.js"
+    ports:
+      - "${API_PORT:-3000}:3000"
+
+  frontend:
+    build: ./SGROUP_FE
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  sgroup_db_data:

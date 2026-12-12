@@ -19,6 +19,11 @@ const createClass = catchAsync(async (req, res) => {
   return sendSuccess(res, 201, "Created successfully", classroom);
 });
 
+const updateClass = catchAsync(async (req, res) => {
+  const classroom = await classService.updateClass(req.params.id, req.body, req.user);
+  return sendSuccess(res, 200, "Updated successfully", classroom);
+});
+
 const deleteClass = catchAsync(async (req, res) => {
   const classId = req.params.id;
   await classService.deleteClass(classId, req.user);
@@ -35,4 +40,4 @@ const unassignClassMentor = catchAsync(async (req, res) => {
   return sendSuccess(res, 200, "Class mentor unassigned successfully", classroom);
 });
 
-export { getAllClasses, getClassById, createClass, deleteClass, setClassMentor, unassignClassMentor };
+export { getAllClasses, getClassById, createClass, updateClass, deleteClass, setClassMentor, unassignClassMentor };

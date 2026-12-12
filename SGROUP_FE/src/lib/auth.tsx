@@ -9,7 +9,7 @@ type AuthState = {
   loading: boolean
   /** ADMIN: có toàn quyền quản lý người dùng & lớp */
   isAdmin: boolean
-  /** Các lớp mà user đang làm mentor (MEMBER được gán mentor_id) */
+  /** Các lớp mà user là một trong các mentor */
   mentorClassIds: Set<string>
   can: (permission: string) => boolean
   login: (email: string, password: string) => Promise<void>
@@ -23,7 +23,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [hasToken, setHasToken] = useState(() => !!tokenStore.get())
   const me = useMe(hasToken)
   const user = hasToken ? me.data : undefined
-  const classes = useClasses(!!user)
+  const classes = useClasses(!!user && !user.must_change_password)
 
   const clear = useCallback(() => {
     tokenStore.set(null)
@@ -36,7 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(() => {
     const permissions = user?.permissions ?? []
     const can = (p: string) => permissions.includes(p) || permissions.includes('*')
-    const mentorClassIds = new Set((user && classes.data?.filter((c) => c.mentor_id === user.id).map((c) => c.id)) || [])
+    const mentorClassIds = new Set((user && classes.data?.filter((c) => c.mentor_ids.includes(user.id)).map((c) => c.id)) || [])
     return {
       user,
       loading: hasToken && me.isLoading,

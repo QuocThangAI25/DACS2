@@ -25,8 +25,9 @@ class NotFoundError extends ApiError {
 }
 
 class ForbiddenError extends ApiError {
-    constructor(message = 'Forbidden') {
+    constructor(message = 'Forbidden', data) {
         super(403, message);
+        if (data !== undefined) this.data = data;
     }
 }
 

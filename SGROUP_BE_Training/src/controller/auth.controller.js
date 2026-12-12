@@ -8,7 +8,8 @@ import { UnauthorizedError } from "../core/error.response.js";
 const refreshCookieOptions = () => ({
   httpOnly: true,
   sameSite: "strict",
-  secure: config.app.nodeEnv === "production",
+  // COOKIE_SECURE=false khi chạy bằng http (ví dụ Docker mở qua IP mạng LAN); mặc định bật ở production.
+  secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : config.app.nodeEnv === "production",
   path: "/auth/refresh",
 });
 
@@ -26,8 +27,8 @@ const readRefreshCookie = (req) => {
 
 const register = catchAsync(async (req, res) => {
   const registerRequest = req.body;
-  const user = await authService.register(registerRequest);
-  return sendSuccess(res, 201, "Registered successfully", user);
+  const user = await authService.register(registerRequest, req.get("origin"));
+  return sendSuccess(res, 201, "Registered successfully; check your email to verify the account", user);
 });
 
 const login = catchAsync(async (req, res) => {
@@ -51,4 +52,34 @@ const logout = (req, res) => {
   return res.status(204).end();
 };
 
-export { register, login, refresh, logout };
+const forgotPassword = catchAsync(async (req, res) => {
+  await authService.forgotPassword(req.body, req.get("origin"));
+  return sendSuccess(res, 200, "If the email is registered, a reset link has been sent");
+});
+
+const checkResetToken = catchAsync(async (req, res) => {
+  await authService.checkResetToken(req.query.token);
+  return sendSuccess(res, 200, "Reset link is valid");
+});
+
+const resetPassword = catchAsync(async (req, res) => {
+  await authService.resetPassword(req.body);
+  return sendSuccess(res, 200, "Password has been reset");
+});
+
+const verifyEmail = catchAsync(async (req, res) => {
+  await authService.verifyEmail(req.body);
+  return sendSuccess(res, 200, "Email verified");
+});
+
+const resendVerification = catchAsync(async (req, res) => {
+  await authService.resendVerification(req.body, req.get("origin"));
+  return sendSuccess(res, 200, "If the account needs verification, a new email has been sent");
+});
+
+const verificationStatus = catchAsync(async (req, res) => {
+  const result = await authService.verificationStatus(req.query.ticket);
+  return sendSuccess(res, 200, "OK", result);
+});
+
+export { setRefreshCookie, verificationStatus, register, login, refresh, logout, forgotPassword, checkResetToken, resetPassword, verifyEmail, resendVerification };
