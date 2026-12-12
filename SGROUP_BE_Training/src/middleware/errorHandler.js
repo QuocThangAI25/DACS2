@@ -6,6 +6,7 @@ const errorHandler = (err, req, res, next) => {
   if (err instanceof ApiError) {
     const response = { success: false, message: err.message };
     if (err.errors) response.errors = err.errors;
+    if (err.data !== undefined) response.data = err.data;
     return res.status(err.statusCode).json(response);
   }
   if (err instanceof multer.MulterError) {

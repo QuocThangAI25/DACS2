@@ -1,10 +1,11 @@
-import { requirePermission, isAdmin } from "./authorization.service.js";
+import { requirePermission, requireClassAccess, isAdmin, sameId } from "./authorization.service.js";
+import { fileKeyPattern } from "../utils/attachments.js";
+import { findUsages } from "../repository/files.repository.js";
 import { validateId, validateBody } from "../utils/serviceHelper.js";
 import { ForbiddenError } from "../core/error.response.js";
 import { PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
-import { UUID_PATTERN } from "../utils/idHelper.js";
 import r2Client from "../config/r2.config.js";
 import ApiError, { BadRequestError, ServiceUnavailableError } from "../core/error.response.js";
 
@@ -21,10 +22,12 @@ const deleteFile = storageAction(async (key) => {
   await r2Client.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key }));
 });
 
-const getFileUrl = storageAction(async (key) => {
+// downloadName: nếu có, trình duyệt sẽ tải file về với tên gốc thay vì mở trực tiếp.
+const getFileUrl = storageAction(async (key, downloadName) => {
   if (!key) return null;
   if (typeof key !== "string") throw new BadRequestError("Invalid file key");
-  return getSignedUrl(r2Client, new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key }), { expiresIn: 3600 });
+  const disposition = downloadName ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}` : undefined;
+  return getSignedUrl(r2Client, new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key, ResponseContentDisposition: disposition }), { expiresIn: 3600 });
 });
 
 const uploadFile = storageAction(async (file, onUploaded, ownerId) => {
@@ -57,14 +60,31 @@ const uploadMultiFiles = storageAction(async (files, ownerId) => {
   return results.map((result) => result.value);
 });
 
-const fileKeyPattern = new RegExp(`^uploads/(?:${UUID_PATTERN}/)?${UUID_PATTERN}\\.[a-z0-9]{1,10}$`, "i");
+// Thử lần lượt từng điều kiện; chỉ cần một điều kiện cho phép là được xem file.
+const allowedBy = async (check) => { try { await check(); return true; } catch { return false; } };
+const canAccessFile = async (key, actor) => {
+  if (isAdmin(actor) || key.startsWith(`uploads/${actor.id}/`) || key === actor.avt_url) return true;
+  const usage = await findUsages(key);
+  for (const { member_id: memberId, class_id: classId } of usage.submissions) {
+    // File bài nộp: chủ bài nộp hoặc mentor của lớp
+    if (sameId(memberId, actor.id)) return true;
+    if (await allowedBy(() => requireClassAccess(actor, classId, true))) return true;
+  }
+  // Tài liệu bài học / ảnh bài tập: ai xem được lớp thì xem được file
+  for (const { class_id: classId } of [...usage.lessons, ...usage.assignments]) {
+    if (await allowedBy(() => requireClassAccess(actor, classId))) return true;
+  }
+  return false;
+};
+
 const refreshFileUrl = async (body, actor) => {
   requirePermission(actor, "uploads:write");
   validateBody(body);
-  const key = body.key;
+  const { key, downloadName } = body;
   if (typeof key !== "string" || !fileKeyPattern.test(key)) throw new BadRequestError("Invalid file key");
-  if (!isAdmin(actor) && !key.startsWith(`uploads/${actor.id}/`) && key !== actor.avt_url) throw new ForbiddenError("You cannot access this file");
-  return { key, url: await getFileUrl(key), expiresIn: 3600 };
+  if (downloadName !== undefined && (typeof downloadName !== "string" || !downloadName.trim() || downloadName.length > 200)) throw new BadRequestError("Invalid downloadName");
+  if (!await canAccessFile(key, actor)) throw new ForbiddenError("You cannot access this file");
+  return { key, url: await getFileUrl(key, downloadName), expiresIn: 3600 };
 };
 
 export {

@@ -8,6 +8,8 @@ import lessons from "./lessons.route.js";
 import assignments from "./assignments.route.js";
 import submissions from "./submissions.route.js";
 import lesson_progress from "./lesson_progress.route.js";
+import notifications from "./notifications.route.js";
+import stats from "./stats.route.js";
 
 const router = Router();
 router.use("/auth", auth);
@@ -19,4 +21,6 @@ router.use("/lessons", lessons);
 router.use("/assignments", assignments);
 router.use("/submissions", submissions);
 router.use("/lesson-progress", lesson_progress);
+router.use("/notifications", notifications);
+router.use("/stats", stats);
 export default router;

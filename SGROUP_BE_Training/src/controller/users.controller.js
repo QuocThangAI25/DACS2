@@ -1,6 +1,8 @@
 import * as userService from "../services/users.service.js";
 import catchAsync from "../utils/catchAsync.js";
 import { sendSuccess } from "../utils/responseHelper.js";
+import { issueTokens } from "../services/auth.service.js";
+import { setRefreshCookie } from "./auth.controller.js";
 
 const getAllUsers = catchAsync(async (req, res) => {
   const users = await userService.getAllUsers(req.query, req.user);
@@ -26,6 +28,10 @@ const deleteUser = catchAsync(async (req, res) => {
   return res.status(204).end();
 });
 
+const getDirectory = catchAsync(async (req, res) => {
+  return sendSuccess(res, 200, "Directory retrieved successfully", await userService.getDirectory(req.user));
+});
+
 const getMyProfile = catchAsync(async (req, res) => {
   const profile = await userService.getMyProfile(req.user);
   return sendSuccess(res, 200, "Profile retrieved successfully", profile);
@@ -36,4 +42,27 @@ const updateAvatar = catchAsync(async (req, res) => {
   return sendSuccess(res, 200, "Avatar updated successfully", result);
 });
 
-export { getAllUsers, getUserById, updateUser, deleteUser, getMyProfile, updateAvatar };
+const changePassword = catchAsync(async (req, res) => {
+  const updated = await userService.changePassword(req.user, req.body);
+  // Các phiên khác đã bị thu hồi; phiên đang dùng nhận token mới để không bị đăng xuất
+  const tokens = issueTokens(updated);
+  setRefreshCookie(res, tokens.refreshToken);
+  return sendSuccess(res, 200, "Password changed successfully", { accessToken: tokens.accessToken });
+});
+
+const resetUserPassword = catchAsync(async (req, res) => {
+  const result = await userService.resetUserPassword(req.params.id, req.user);
+  return sendSuccess(res, 200, "Temporary password created", result);
+});
+
+const createUser = catchAsync(async (req, res) => {
+  const result = await userService.createUser(req.body, req.user);
+  return sendSuccess(res, 201, "Account created", result);
+});
+
+const verifyUserEmail = catchAsync(async (req, res) => {
+  const result = await userService.verifyUserEmail(req.params.id, req.user);
+  return sendSuccess(res, 200, "Email verified", result);
+});
+
+export { createUser, getDirectory, verifyUserEmail, changePassword, resetUserPassword, getAllUsers, getUserById, updateUser, deleteUser, getMyProfile, updateAvatar };

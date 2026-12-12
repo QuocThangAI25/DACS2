@@ -5,7 +5,13 @@ export const fmtDate = (v?: string | null) => (v ? dateFmt.format(new Date(v)) :
 export const fmtDateTime = (v?: string | null) => (v ? dateTimeFmt.format(new Date(v)) : '—')
 
 /** "2026-12-06T10:00:00Z" → "2026-12-06" cho input[type=date] */
-export const toDateInput = (v?: string | null) => (v ? new Date(v).toISOString().slice(0, 10) : '')
+/** Giá trị cho input[type=date] theo ngày địa phương (toISOString sẽ lùi 1 ngày ở múi giờ +7) */
+export const toDateInput = (v?: string | null) => {
+  if (!v) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v
+  const d = new Date(v)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 /** Giá trị cho input[type=datetime-local] theo giờ địa phương */
 export const toDateTimeInput = (v?: string | null) => {
   if (!v) return ''
@@ -25,7 +31,16 @@ export function relativeDeadline(v?: string | null) {
   return diff < 0 ? `Quá hạn ${text}` : `Còn ${text}`
 }
 
+/** 2 chữ cái đầu của 2 từ cuối trong tên. Bỏ phần trong ngoặc như "(bạn)" và các từ không bắt đầu bằng chữ cái (vd. "#b572…") */
 export const initials = (name?: string | null) =>
-  (name ?? '?').trim().split(/\s+/).slice(-2).map((p) => p[0]?.toUpperCase()).join('') || '?'
+  (name ?? '')
+    .replace(/\(.*?\)/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.match(/^\p{L}/u)?.[0])
+    .filter(Boolean)
+    .slice(-2)
+    .map((c) => c!.toUpperCase())
+    .join('') || '?'
 
 export const shortId = (id: string) => id.slice(0, 8)

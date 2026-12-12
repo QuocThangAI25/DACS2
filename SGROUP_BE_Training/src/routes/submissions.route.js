@@ -12,5 +12,7 @@ router.patch("/:id", submissionController.updateSubmission);
 router.delete("/:id", submissionController.deleteSubmission);
 router.put("/:id/review", submissionController.reviewSubmission);
 router.patch("/:id/review", submissionController.reviewSubmission);
+router.put("/:id/return", submissionController.returnSubmission);
+router.get("/:id/attempts", submissionController.getSubmissionAttempts);
 
 export default router;

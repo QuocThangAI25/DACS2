@@ -6,6 +6,8 @@ import { authenticate } from "../middleware/auth.middleware.js";
 const router = Router();
 router.use(authenticate);
 router.get("/", lessonController.getAllLessons);
+// Đặt trước "/:id" để "reorder" không bị hiểu là id bài học
+router.put("/reorder", lessonController.reorderLessons);
 router.get("/:id", lessonController.getLessonById);
 router.post("/", lessonController.createLesson);
 router.put("/:id", lessonController.updateLesson);

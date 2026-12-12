@@ -49,11 +49,12 @@ const create = async ({
   feedback,
   reviewedAt,
   reviewedBy,
-  status
-}) => {
-  const result = await pool.query(
-    `INSERT INTO submissions (assignment_id, member_id, content, repository_url, submitted_at, score, feedback, reviewed_at, reviewed_by, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 'DRAFT'))
+  status,
+  attachments
+}, db = pool) => {
+  const result = await db.query(
+    `INSERT INTO submissions (assignment_id, member_id, content, repository_url, submitted_at, score, feedback, reviewed_at, reviewed_by, status, attachments)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10, 'DRAFT'), COALESCE($11::jsonb, '[]'::jsonb))
      RETURNING *`,
     [
       assignmentId ?? null,
@@ -65,7 +66,8 @@ const create = async ({
       feedback ?? null,
       reviewedAt ?? null,
       reviewedBy ?? null,
-      status ?? null
+      status ?? null,
+      attachments ? JSON.stringify(attachments) : null
     ]
   );
   return result.rows[0];
@@ -83,6 +85,7 @@ const update = async ({
   reviewedAt,
   reviewedBy,
   status,
+  attachments,
   expectedStatus,
   expectedVersion
 }, db = pool) => {
@@ -98,6 +101,7 @@ const update = async ({
          reviewed_at = COALESCE($8, reviewed_at),
          reviewed_by = COALESCE($9, reviewed_by),
          status = COALESCE($10, status),
+         attachments = COALESCE($14::jsonb, attachments),
          version = version + 1,
          updated_at = NOW()
      WHERE id = $11 AND is_deleted = FALSE AND status = $12 AND version = $13
@@ -115,7 +119,8 @@ const update = async ({
       status ?? null,
       id,
       expectedStatus,
-      expectedVersion
+      expectedVersion,
+      attachments ? JSON.stringify(attachments) : null
     ]
   );
   return result.rows[0] || null;
@@ -132,4 +137,33 @@ const deleteById = async (id, expectedStatus, expectedVersion) => {
   return result.rows[0] || null;
 };
 
-export { findAll, findById, findByAssignmentId, findByMemberId, create, update, deleteById };
+/** Bài nộp đang có của học viên cho bài tập (mỗi người chỉ 1 bài / bài tập) */
+const findActiveByMember = async (assignmentId, memberId, db = pool) => {
+  const result = await db.query(
+    "SELECT id FROM submissions WHERE assignment_id = $1 AND member_id = $2 AND is_deleted = FALSE LIMIT 1",
+    [assignmentId, memberId]
+  );
+  return result.rows[0] || null;
+};
+
+/** Lưu bản chụp lần nộp hiện tại + kết quả (chấm / trả bài) vào lịch sử */
+const insertAttempt = async (record, { outcome, score = null, feedback = null, reviewedBy }, db = pool) => {
+  const result = await db.query(
+    `INSERT INTO submission_attempts (submission_id, attempt_no, content, repository_url, attachments, submitted_at, outcome, score, feedback, reviewed_by)
+     SELECT $1, COALESCE(MAX(attempt_no), 0) + 1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9 FROM submission_attempts WHERE submission_id = $1
+     RETURNING *`,
+    [record.id, record.content, record.repository_url, JSON.stringify(record.attachments ?? []), record.submitted_at, outcome, score, feedback, reviewedBy]
+  );
+  return result.rows[0];
+};
+
+const findAttempts = async (submissionId) => {
+  const result = await pool.query(
+    `SELECT a.*, u.name AS reviewer_name FROM submission_attempts a LEFT JOIN users u ON u.id = a.reviewed_by
+     WHERE a.submission_id = $1 ORDER BY a.attempt_no DESC`,
+    [submissionId]
+  );
+  return result.rows;
+};
+
+export { findAll, findById, findByAssignmentId, findByMemberId, create, update, deleteById, findActiveByMember, insertAttempt, findAttempts };

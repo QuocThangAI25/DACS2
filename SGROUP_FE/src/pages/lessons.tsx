@@ -1,23 +1,26 @@
 import { useMemo, useState, type ReactElement } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { BookOpen, Check, Pencil, Play, Swords, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Check, GripVertical, Pencil, Play, Swords, Trash2 } from 'lucide-react'
 import { EmptyState, ErrorNote, ListSkeleton, PageHeader, SubmissionBadge } from '@/components/common'
 import { ConfirmDialog, Field, FormDialog } from '@/components/dialogs'
 import { BossFace, Crown, Stars } from '@/components/ui'
+import { AttachmentField, AttachmentList, readAttachments } from '@/components/files'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useApiMutation, useClass, useClasses, useLesson, useLessons, useMyLessonProgress } from '@/lib/queries'
 import { fmtDate, fmtDateTime, relativeDeadline } from '@/lib/format'
 import { starsFor, usePlayer, XP_PER_BOSS, XP_PER_LESSON } from '@/lib/game'
 import { cx } from '@/lib/utils'
-import type { Assignment, Lesson } from '@/lib/types'
+import type { Assignment, Attachment, Lesson } from '@/lib/types'
 
 const LESSON_KEYS = [['lessons'], ['lesson'], ['class-progress']]
 const PROGRESS_KEYS = [['lesson-progress'], ['class-progress']]
 
 export function LessonFormDialog({ classId, lesson, trigger }: { classId: string; lesson?: Lesson; trigger: ReactElement<{ onClick?: () => void }> }) {
   const save = useApiMutation(
-    (data: Record<string, string>) =>
+    (data: { title: string; content: string; attachments: Attachment[] }) =>
       lesson ? api({ url: `/lessons/${lesson.id}`, method: 'PUT', data }) : api({ url: '/lessons', method: 'POST', data: { ...data, classId } }),
     { success: lesson ? 'Đã cập nhật chặng' : 'Đã thêm chặng mới', invalidate: LESSON_KEYS },
   )
@@ -27,12 +30,17 @@ export function LessonFormDialog({ classId, lesson, trigger }: { classId: string
       title={lesson ? 'Sửa chặng (bài học)' : 'Thêm chặng mới'}
       pending={save.isPending}
       onSubmit={async (f) => {
-        try { await save.mutateAsync({ title: String(f.get('title')), content: String(f.get('content') ?? '') }); return true } catch { return false }
+        const attachments = readAttachments(f, 'attachments')
+        if (!attachments) return false // đang upload dở
+        try { await save.mutateAsync({ title: String(f.get('title')), content: String(f.get('content') ?? ''), attachments }); return true } catch { return false }
       }}
     >
       <Field label="Tiêu đề" htmlFor="l-title"><input className="input" id="l-title" name="title" minLength={2} maxLength={255} required defaultValue={lesson?.title} /></Field>
       <Field label="Nội dung" htmlFor="l-content" hint="Có thể dán link tài liệu, video hoặc ghi chú bài giảng.">
         <textarea className="textarea" id="l-content" name="content" rows={10} defaultValue={lesson?.content ?? ''} />
+      </Field>
+      <Field label="Tài liệu đính kèm" hint="Slide, PDF, ảnh… học viên trong lớp tải về được.">
+        <AttachmentField name="attachments" defaultValue={lesson?.attachments} />
       </Field>
     </FormDialog>
   )
@@ -45,10 +53,33 @@ export function useCompletedLessons() {
 }
 
 /** Nút sửa / xoá bài học cho mentor & admin */
-function LessonTools({ lesson }: { lesson: Lesson }) {
+/** Đổi thứ tự bài học: cập nhật giao diện ngay, lỗi thì tải lại từ server */
+function useReorderLessons(classId: string) {
+  const qc = useQueryClient()
+  const key = ['lessons', classId]
+  return async (next: Lesson[]) => {
+    const prev = qc.getQueryData<Lesson[]>(key)
+    qc.setQueryData(key, next)
+    try {
+      await api({ url: '/lessons/reorder', method: 'PUT', data: { classId, lessonIds: next.map((l) => l.id) } })
+      toast.success('Đã đổi thứ tự chặng')
+    } catch (err) {
+      qc.setQueryData(key, prev)
+      toast.error(errorMessage(err))
+    } finally {
+      qc.invalidateQueries({ queryKey: ['lessons'] })
+    }
+  }
+}
+
+function LessonTools({ lesson, onMove, first, last }: { lesson: Lesson; onMove?: (dir: -1 | 1) => void; first?: boolean; last?: boolean }) {
   const remove = useApiMutation((id: string) => api({ url: `/lessons/${id}`, method: 'DELETE' }), { success: 'Đã xoá chặng', invalidate: LESSON_KEYS })
   return (
     <span className="row row--nowrap" style={{ gap: 6 }}>
+      {onMove && <>
+        <button type="button" className="btn btn--icon" disabled={first} aria-label={`Đưa ${lesson.title} lên trước`} title="Lên trước" onClick={() => onMove(-1)}><ArrowUp size={16} aria-hidden /></button>
+        <button type="button" className="btn btn--icon" disabled={last} aria-label={`Đưa ${lesson.title} xuống sau`} title="Xuống sau" onClick={() => onMove(1)}><ArrowDown size={16} aria-hidden /></button>
+      </>}
       <LessonFormDialog classId={lesson.class_id} lesson={lesson} trigger={<button type="button" className="btn btn--icon" aria-label={`Sửa ${lesson.title}`}><Pencil size={16} aria-hidden /></button>} />
       <ConfirmDialog
         trigger={<button type="button" className="btn btn--icon btn--danger" aria-label={`Xoá ${lesson.title}`}><Trash2 size={16} aria-hidden /></button>}
@@ -62,8 +93,19 @@ function LessonTools({ lesson }: { lesson: Lesson }) {
 const ROW_H = 104
 const OFFSETS = [0, 96, 192, 96] // độ thụt lề của từng hàng → tạo đường zigzag
 
-export function LevelMap({ lessons, bosses, managing }: { lessons: Lesson[]; bosses: Assignment[]; managing: boolean }) {
+export function LevelMap({ classId, lessons, bosses, managing }: { classId: string; lessons: Lesson[]; bosses: Assignment[]; managing: boolean }) {
   const completed = useCompletedLessons()
+  const reorder = useReorderLessons(classId)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
+  const moveTo = (id: string, target: number) => {
+    const from = lessons.findIndex((l) => l.id === id)
+    if (from < 0 || target < 0 || target >= lessons.length || from === target) return
+    const next = [...lessons]
+    const [item] = next.splice(from, 1)
+    next.splice(target, 0, item)
+    reorder(next)
+  }
   const player = usePlayer()
   const complete = useApiMutation((id: string) => api({ url: `/lessons/${id}/complete`, method: 'POST' }), { success: `Hoàn thành chặng! +${XP_PER_LESSON} XP`, invalidate: PROGRESS_KEYS })
 
@@ -92,19 +134,27 @@ export function LevelMap({ lessons, bosses, managing }: { lessons: Lesson[]; bos
           const current = i === currentIdx
           const no = String(i + 1).padStart(2, '0')
           return (
-            <li key={l.id} className="level-row" style={{ height: ROW_H, paddingLeft: OFFSETS[i % OFFSETS.length] }}>
+            <li key={l.id} className={cx('level-row', managing && 'level-row--sortable', overId === l.id && dragId !== l.id && 'level-row--drop')}
+              style={{ height: ROW_H, paddingLeft: OFFSETS[i % OFFSETS.length] }}
+              draggable={managing}
+              onDragStart={managing ? (e) => { setDragId(l.id); e.dataTransfer.effectAllowed = 'move' } : undefined}
+              onDragOver={managing ? (e) => { e.preventDefault(); setOverId(l.id) } : undefined}
+              onDragLeave={managing ? () => setOverId((v) => (v === l.id ? null : v)) : undefined}
+              onDrop={managing ? (e) => { e.preventDefault(); if (dragId) moveTo(dragId, i); setDragId(null); setOverId(null) } : undefined}
+              onDragEnd={managing ? () => { setDragId(null); setOverId(null) } : undefined}>
               <Link to={`/lessons/${l.id}`} aria-label={`Chặng ${i + 1}: ${l.title}`}
                 className={cx('map-node', done && 'map-node--done', current && 'map-node--current', !done && !current && !managing && 'map-node--todo')}>
                 {done ? <Check size={26} strokeWidth={3} aria-hidden /> : current ? <Play size={26} fill="#fff" aria-hidden /> : <span className="num">{i + 1}</span>}
               </Link>
               <div className={cx('map-card', current && 'map-card--current', !done && !current && !managing && 'map-card--todo')}>
+                {managing && <GripVertical size={18} className="drag-handle" aria-hidden />}
                 <span className="map-card__no">{no}</span>
                 <div className="grow stack" style={{ gap: 2 }}>
                   {current && <span className="here-tag">Bạn ở đây</span>}
                   <Link to={`/lessons/${l.id}`} className="map-card__title truncate">{l.title}</Link>
                   <span className="tiny muted">{managing ? `Cập nhật ${fmtDate(l.updated_at)}` : done ? `Đã xong · +${XP_PER_LESSON} XP` : current ? `Chặng tiếp theo · +${XP_PER_LESSON} XP` : 'Chưa học'}</span>
                 </div>
-                {managing ? <LessonTools lesson={l} /> : current && (
+                {managing ? <LessonTools lesson={l} first={i === 0} last={i === lessons.length - 1} onMove={(d) => moveTo(l.id, i + d)} /> : current && (
                   <span className="row row--nowrap" style={{ gap: 8 }}>
                     <button type="button" className="btn btn--sm" disabled={complete.isPending} onClick={() => complete.mutate(l.id)}><Check size={16} aria-hidden /> Xong</button>
                     <Link to={`/lessons/${l.id}`} className="btn btn--sm btn--lime">Vào học</Link>
@@ -231,6 +281,7 @@ export function LessonDetailPage() {
           {l.content?.trim()
             ? <div className="lesson-content pre">{linkify(l.content)}</div>
             : <EmptyState title="Chặng này chưa có nội dung" />}
+          <AttachmentList items={l.attachments} title="Tài liệu bài học" />
           <p className="tiny muted row" style={{ gap: 6 }}><BookOpen size={14} aria-hidden /> Thuộc lớp {classroom.data?.name ?? '…'}</p>
         </article>
         {!canManage && (

@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useState, type ReactElement } from 'react'
+import { toast } from 'sonner'
 import { Link } from 'react-router-dom'
 import { Plus, Search, Trash2 } from 'lucide-react'
-import { EmptyState, ErrorNote, ListSkeleton, PageHeader, useUserName } from '@/components/common'
+import { EmptyState, ErrorNote, ListSkeleton, PageHeader, useMentorNames } from '@/components/common'
 import { ConfirmDialog, Field, FormDialog } from '@/components/dialogs'
 import { Bar, Crown } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useApiMutation, useClassProgress, useClasses } from '@/lib/queries'
-import { fmtDate } from '@/lib/format'
+import { fmtDate, toDateInput } from '@/lib/format'
 import { worldCode, worldColor, worldInk } from '@/lib/game'
 import type { Classroom } from '@/lib/types'
 
@@ -21,7 +22,7 @@ export function classStatus(c: Classroom) {
 /** Thẻ "thế giới" = 1 lớp học */
 export function WorldCard({ classroom: c, index }: { classroom: Classroom; index: number }) {
   const { isAdmin, mentorClassIds } = useAuth()
-  const userName = useUserName()
+  const mentorNames = useMentorNames()
   const managing = isAdmin || mentorClassIds.has(c.id)
   const progress = useClassProgress(c.id, undefined, !managing)
   const color = worldColor(index)
@@ -40,7 +41,7 @@ export function WorldCard({ classroom: c, index }: { classroom: Classroom; index
       </div>
       <div className="world-card__body">
         <h3>{c.name}</h3>
-        <span className="small muted">Mentor: {c.mentor_id ? userName(c.mentor_id) : 'Chưa có'} · {fmtDate(c.start_date)} – {fmtDate(c.end_date)}</span>
+        <span className="small muted">Mentor: {mentorNames(c)} · {fmtDate(c.start_date)} – {fmtDate(c.end_date)}</span>
         <div className="world-card__foot">
           {managing ? (
             <span className="badge badge--gold"><Crown size={16} /> {isAdmin ? 'Bạn quản trị lớp này' : 'Bạn là mentor'}</span>
@@ -57,28 +58,39 @@ export function WorldCard({ classroom: c, index }: { classroom: Classroom; index
 }
 
 export function CreateClassDialog({ label = 'Tạo lớp mới' }: { label?: string }) {
-  const create = useApiMutation(
-    (data: Record<string, string>) => api({ url: '/classes', method: 'POST', data }),
-    { success: 'Đã tạo lớp học', invalidate: [['classes']] },
+  return <ClassFormDialog trigger={<button type="button" className="btn btn--salmon"><Plus size={18} aria-hidden /> {label}</button>} />
+}
+
+/** Tạo lớp (không truyền classroom) hoặc sửa lớp (Admin) */
+export function ClassFormDialog({ classroom, trigger }: { classroom?: Classroom; trigger: ReactElement<{ onClick?: () => void }> }) {
+  const save = useApiMutation(
+    (data: Record<string, string>) => classroom
+      ? api({ url: `/classes/${classroom.id}`, method: 'PATCH', data })
+      : api({ url: '/classes', method: 'POST', data }),
+    { success: classroom ? 'Đã cập nhật lớp học' : 'Đã tạo lớp học', invalidate: [['classes']] },
   )
   return (
     <FormDialog
-      trigger={<button type="button" className="btn btn--salmon"><Plus size={18} aria-hidden /> {label}</button>}
-      title="Tạo lớp học mới"
-      description="Sau khi tạo, vào trang lớp để thêm thành viên rồi đặt mentor."
-      submitLabel="Tạo lớp"
-      pending={create.isPending}
+      trigger={trigger}
+      title={classroom ? 'Sửa thông tin lớp' : 'Tạo lớp học mới'}
+      description={classroom ? undefined : 'Sau khi tạo, vào trang lớp để thêm thành viên rồi đặt mentor.'}
+      submitLabel={classroom ? 'Lưu thay đổi' : 'Tạo lớp'}
+      pending={save.isPending}
       onSubmit={async (f) => {
         const data: Record<string, string> = { name: String(f.get('name')) }
-        for (const k of ['description', 'startDate', 'endDate']) if (f.get(k)) data[k] = String(f.get(k))
-        try { await create.mutateAsync(data); return true } catch { return false }
+        for (const k of ['startDate', 'endDate']) if (f.get(k)) data[k] = String(f.get(k))
+        const start = data.startDate, end = data.endDate
+        if (start && end && start > end) { toast.error('Ngày kết thúc phải bằng hoặc sau ngày bắt đầu'); return false }
+        // Khi sửa: gửi cả mô tả rỗng để xoá được mô tả cũ
+        if (f.get('description') || classroom) data.description = String(f.get('description') ?? '')
+        try { await save.mutateAsync(data); return true } catch { return false }
       }}
     >
-      <Field label="Tên lớp" htmlFor="c-name"><input className="input" id="c-name" name="name" required placeholder="VD: Backend NodeJS K12" /></Field>
-      <Field label="Mô tả" htmlFor="c-desc"><textarea className="textarea" id="c-desc" name="description" rows={3} /></Field>
+      <Field label="Tên lớp" htmlFor="c-name"><input className="input" id="c-name" name="name" required minLength={1} placeholder="VD: Backend NodeJS K12" defaultValue={classroom?.name} /></Field>
+      <Field label="Mô tả" htmlFor="c-desc"><textarea className="textarea" id="c-desc" name="description" rows={3} defaultValue={classroom?.description ?? ''} /></Field>
       <div className="grid-2">
-        <Field label="Ngày bắt đầu" htmlFor="c-start"><input className="input" id="c-start" name="startDate" type="date" /></Field>
-        <Field label="Ngày kết thúc" htmlFor="c-end"><input className="input" id="c-end" name="endDate" type="date" /></Field>
+        <Field label="Ngày bắt đầu" htmlFor="c-start"><input className="input" id="c-start" name="startDate" type="date" defaultValue={toDateInput(classroom?.start_date)} /></Field>
+        <Field label="Ngày kết thúc" htmlFor="c-end"><input className="input" id="c-end" name="endDate" type="date" defaultValue={toDateInput(classroom?.end_date)} /></Field>
       </div>
     </FormDialog>
   )

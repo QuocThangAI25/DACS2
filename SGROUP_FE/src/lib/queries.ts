@@ -21,7 +21,8 @@ export const useClassMembers = (classId?: string) =>
 export const useLessons = (classId?: string) =>
   useQuery({
     queryKey: ['lessons', classId ?? 'all'],
-    queryFn: () => api<Lesson[]>({ url: '/lessons', params: { ...LIST, classId, sortBy: 'created_at', order: 'ASC' } }),
+    // Trong 1 lớp: theo thứ tự mentor sắp xếp; xem tất cả: theo ngày tạo
+    queryFn: () => api<Lesson[]>({ url: '/lessons', params: { ...LIST, classId, sortBy: classId ? 'position' : 'created_at', order: 'ASC' } }),
   })
 
 export const useLesson = (id?: string) =>
@@ -57,6 +58,11 @@ export const useClassProgress = (classId?: string, memberId?: string, enabled = 
     enabled: !!classId && enabled,
     retry: false,
   })
+
+/** Danh bạ: người học chung lớp với mình (tên; email nếu mình là mentor của họ). Admin: tất cả */
+export type DirectoryEntry = { id: string; name: string; avt_url: string | null; email?: string }
+export const useDirectory = (enabled = true) =>
+  useQuery({ queryKey: ['directory'], queryFn: () => api<DirectoryEntry[]>({ url: '/users/directory' }), enabled, staleTime: 60_000 })
 
 export const useUsers = (enabled = true) =>
   useQuery({ queryKey: ['users'], queryFn: () => api<User[]>({ url: '/users', params: { ...LIST, sortBy: 'name' } }), enabled })

@@ -1,12 +1,12 @@
 /**
- * Trang Tổng quan – mỗi vai trò một giao diện riêng:
- *  - StudentHome: cấp độ, XP, chuỗi ngày, thế giới, nhiệm vụ, huy hiệu
- *  - MentorHome : hàng chờ chấm bài, các lớp đang dẫn dắt
- *  - AdminHome  : số liệu toàn hệ thống, quản lý lớp, người dùng, bảng quyền
+ * Trang Tổng quan:
+ *  - Admin      : AdminHome – số liệu toàn hệ thống, quản lý lớp, người dùng, bảng quyền
+ *  - Thành viên : MentorHome (nếu đang dẫn dắt lớp nào) + StudentHome (nếu đang học lớp nào).
+ *    Mentor là vai trò trong từng lớp: một người có thể dẫn lớp A và học lớp B, nên thấy cả hai phần.
  */
 import { Link } from 'react-router-dom'
 import { BookOpen, ClipboardCheck, Flame as FlameIcon, Play, School, Star as StarIcon, Swords, Trash2, Trophy, Users, Zap } from 'lucide-react'
-import { EmptyState, ListSkeleton, StatTile, useUserName } from '@/components/common'
+import { EmptyState, ListSkeleton, StatTile, useMentorNames, useUserName } from '@/components/common'
 import { ConfirmDialog } from '@/components/dialogs'
 import { Avatar, Chest, Crown, HexBadge, XpBar } from '@/components/ui'
 import { CreateClassDialog, WorldCard, classStatus } from '@/pages/classes'
@@ -37,25 +37,27 @@ function WorldGrid({ list, all }: { list: Classroom[]; all: Classroom[] }) {
 }
 
 // ===================== HỌC VIÊN =====================
-function StudentHome() {
-  const { user } = useAuth()
+function StudentHome({ alsoMentoring = false }: { alsoMentoring?: boolean }) {
+  const { user, mentorClassIds } = useAuth()
   const p = usePlayer()
   const classes = useClasses()
   const lessons = useLessons()
   const assignments = useAssignments()
-  const all = classes.data ?? []
-  const next = (lessons.data ?? []).find((l) => !p.completedIds.has(l.id))
-  const upcoming = upcomingOf(assignments.data ?? [])
+  // chỉ những lớp mình HỌC (lớp mình dẫn dắt nằm ở phần "Dẫn dắt")
+  const all = (classes.data ?? []).filter((c) => !mentorClassIds.has(c.id))
+  const next = (lessons.data ?? []).find((l) => !mentorClassIds.has(l.class_id) && !p.completedIds.has(l.id))
+  const upcoming = upcomingOf((assignments.data ?? []).filter((a) => !mentorClassIds.has(a.class_id)))
   const className = (id: string) => all.find((c) => c.id === id)?.name ?? ''
   const weekPct = Math.min(100, Math.round((p.thisWeek / p.weeklyGoal) * 100))
 
   return (
     <>
+      {alsoMentoring && <h2 style={{ marginTop: 12 }}>Việc học của bạn</h2>}
       {/* Banner chính: cấp độ + XP */}
       <section className="hero">
         <div className="hero__body">
-          <span className="hero__date">{todayLabel()}</span>
-          <h1 className="hero__title">Chào {firstName(user?.name)}, sẵn sàng lên cấp chưa?</h1>
+          {!alsoMentoring && <span className="hero__date">{todayLabel()}</span>}
+          <h1 className="hero__title">{alsoMentoring ? 'Sẵn sàng lên cấp chưa?' : `Chào ${firstName(user?.name)}, sẵn sàng lên cấp chưa?`}</h1>
           <div className="hero__xp">
             <span className="hero__xp-row small bold">
               <span className="lv-pill">LV {p.level}</span> {p.title}
@@ -89,7 +91,7 @@ function StudentHome() {
 
       <div className="split">
         <section className="split__main stack">
-          <div className="card__head"><h2>Thế giới của tôi</h2><Link to="/classes" className="small bold">Xem tất cả →</Link></div>
+          <div className="card__head"><h2>Lớp tôi đang học</h2><Link to="/classes" className="small bold">Xem tất cả →</Link></div>
           {classes.isLoading ? <ListSkeleton /> : <WorldGrid list={all.slice(0, 4)} all={all} />}
         </section>
         <section className="split__side card">
@@ -119,20 +121,41 @@ function StudentHome() {
 }
 
 // ===================== MENTOR =====================
+/** Hàng chờ chấm bài của các lớp mình dẫn dắt (Admin: mọi lớp) */
+export function GradingQueueList({ limit = 8 }: { limit?: number }) {
+  const classes = useClasses()
+  const queue = useGradingQueue(true)
+  const userName = useUserName()
+  const className = (id: string) => (classes.data ?? []).find((c) => c.id === id)?.name ?? ''
+  if (queue.loading) return <ListSkeleton />
+  if (!queue.pending.length) return <EmptyState title="Không còn bài chờ chấm" />
+  return (
+    <div className="stack stack--sm">
+      {queue.pending.slice(0, limit).map(({ sub, assignment }) => (
+        <Link key={sub.id} to={`/assignments/${assignment.id}`} className="quest">
+          <Avatar name={userName(sub.member_id)} />
+          <span className="quest__body">
+            <span className="quest__title truncate">{userName(sub.member_id)} · {assignment.title}</span>
+            <span className="tiny muted truncate">{className(assignment.class_id)} · nộp {fmtDateTime(sub.submitted_at)}</span>
+          </span>
+          <span className="btn btn--sm btn--primary">Chấm</span>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
 function MentorHome() {
   const { user, mentorClassIds } = useAuth()
   const classes = useClasses()
   const lessons = useLessons()
   const assignments = useAssignments()
   const queue = useGradingQueue(true)
-  const userName = useUserName()
   const all = classes.data ?? []
   const mine = all.filter((c) => mentorClassIds.has(c.id))
-  const enrolled = all.filter((c) => !mentorClassIds.has(c.id))
   const myLessons = (lessons.data ?? []).filter((l) => mentorClassIds.has(l.class_id)).length
   const myAssignments = (assignments.data ?? []).filter((a) => mentorClassIds.has(a.class_id))
   const openBosses = myAssignments.filter((a) => !isPast(a.deadline)).length
-  const className = (id: string) => all.find((c) => c.id === id)?.name ?? ''
   const first = queue.pending[0]
 
   return (
@@ -148,7 +171,7 @@ function MentorHome() {
           </p>
           <div className="hero__actions">
             {first && <Link to={`/assignments/${first.assignment.id}`} className="btn btn--dark btn--lg"><ClipboardCheck size={18} aria-hidden /> Chấm bài ngay</Link>}
-            <Link to="/classes" className="btn">Lớp của tôi</Link>
+            <Link to="/grading" className="btn">Hàng chờ chấm</Link>
           </div>
         </div>
         <span className="bob sticker sticker--tilt-left" style={{ alignItems: 'center' }}>
@@ -166,21 +189,8 @@ function MentorHome() {
 
       <div className="split">
         <section className="split__main card">
-          <div className="card__head"><h2>Hàng chờ chấm bài</h2><Link to="/assignments" className="small bold">Tất cả bài tập →</Link></div>
-          {queue.loading ? <ListSkeleton /> : queue.pending.length === 0 ? <EmptyState title="Không còn bài chờ chấm" /> : (
-            <div className="stack stack--sm">
-              {queue.pending.slice(0, 8).map(({ sub, assignment }) => (
-                <Link key={sub.id} to={`/assignments/${assignment.id}`} className="quest">
-                  <Avatar name={userName(sub.member_id)} />
-                  <span className="quest__body">
-                    <span className="quest__title truncate">{userName(sub.member_id)} · {assignment.title}</span>
-                    <span className="tiny muted truncate">{className(assignment.class_id)} · nộp {fmtDateTime(sub.submitted_at)}</span>
-                  </span>
-                  <span className="btn btn--sm btn--primary">Chấm</span>
-                </Link>
-              ))}
-            </div>
-          )}
+          <div className="card__head"><h2>Hàng chờ chấm bài</h2><Link to="/grading" className="small bold">Xem tất cả →</Link></div>
+          <GradingQueueList />
         </section>
         <aside className="split__side card">
           <div className="card__head"><h2>Lối tắt</h2></div>
@@ -194,12 +204,6 @@ function MentorHome() {
         <div className="card__head"><h2>Thế giới tôi dẫn dắt</h2></div>
         {classes.isLoading ? <ListSkeleton /> : <WorldGrid list={mine} all={all} />}
       </section>
-      {enrolled.length > 0 && (
-        <section className="stack">
-          <div className="card__head"><h2>Lớp tôi đang học</h2></div>
-          <WorldGrid list={enrolled} all={all} />
-        </section>
-      )}
     </>
   )
 }
@@ -221,12 +225,12 @@ function AdminHome() {
   const lessons = useLessons()
   const assignments = useAssignments()
   const queue = useGradingQueue(true)
-  const userName = useUserName()
+  const mentorNames = useMentorNames()
   const removeClass = useApiMutation((id: string) => api({ url: `/classes/${id}`, method: 'DELETE' }), { success: 'Đã xoá lớp', invalidate: [['classes']] })
   const all = classes.data ?? []
   const u = users.data ?? []
   const admins = u.filter((x) => x.role === 'ADMIN').length
-  const noMentor = all.filter((c) => !c.mentor_id).length
+  const noMentor = all.filter((c) => !c.mentor_ids.length).length
 
   return (
     <>
@@ -284,7 +288,7 @@ function AdminHome() {
                           <b>{c.name}</b>
                         </Link>
                       </td>
-                      <td>{c.mentor_id ? <span className="row row--nowrap"><Crown size={16} /> {userName(c.mentor_id)}</span> : <span className="badge badge--coral">Chưa có mentor</span>}</td>
+                      <td>{c.mentor_ids.length ? <span className="row row--nowrap"><Crown size={16} /> {mentorNames(c)}</span> : <span className="badge badge--coral">Chưa có mentor</span>}</td>
                       <td className="muted">{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</td>
                       <td><span className={st.cls}>{st.label}</span></td>
                       <td className="right">
@@ -346,7 +350,15 @@ function AdminHome() {
 
 export function DashboardPage() {
   const role = useRole()
+  const { mentorClassIds } = useAuth()
+  const classes = useClasses()
   if (role === 'admin') return <AdminHome />
-  if (role === 'mentor') return <MentorHome />
-  return <StudentHome />
+  const mentoring = mentorClassIds.size > 0
+  const learning = (classes.data ?? []).some((c) => !mentorClassIds.has(c.id))
+  return (
+    <>
+      {mentoring && <MentorHome />}
+      {(learning || !mentoring) && <StudentHome alsoMentoring={mentoring} />}
+    </>
+  )
 }
